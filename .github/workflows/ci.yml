@@ -38,5 +38,11 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace
-      - name: Ignored tests (platform scanners that need extra rights)
-        run: cargo test --workspace -- --ignored --test-threads=1
+      - name: Query benchmark on a synthetic tree of one million entries
+        run: cargo run --release -q -p file-search-cli -- bench --synthetic 1000000
+      - name: NTFS master file table scan of the whole system volume
+        if: runner.os == 'Windows'
+        run: cargo test --release -p file-search-core --test windows_ntfs -- --ignored --nocapture
+      - name: Index and query the system volume with the CLI
+        if: runner.os == 'Windows'
+        run: cargo run --release -q -p file-search-cli -- bench C:\ --runs 5 -q 'notepad,.dll,re:^kernel32\.dll$,zzzqqq'
