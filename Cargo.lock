@@ -191,6 +191,7 @@ dependencies = [
  "anyhow",
  "clap",
  "file-search-core",
+ "tempfile",
 ]
 
 [[package]]
