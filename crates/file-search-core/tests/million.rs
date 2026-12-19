@@ -29,7 +29,13 @@ fn naive(ix: &Index, query: &str, opts: &QueryOptions) -> Vec<u32> {
         })
         .filter(|&id| {
             let name = prep(ix.name(id));
-            let path = prep(&ix.path_bytes(id));
+            // Queries use `/` on every platform, so compare against `/`-separated paths.
+            let mut path = prep(&ix.path_bytes(id));
+            if cfg!(windows) {
+                path.iter_mut()
+                    .filter(|b| **b == b'\\')
+                    .for_each(|b| *b = b'/');
+            }
             terms.iter().all(|(t, is_path)| {
                 let hay = if *is_path { &path } else { &name };
                 hay.windows(t.len()).any(|w| w == t.as_slice())
