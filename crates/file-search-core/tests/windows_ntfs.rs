@@ -8,7 +8,8 @@ mod common;
 use std::sync::{Arc, RwLock};
 
 use common::{has, wait_for};
-use file_search_core::{Backend, NtfsBackend, QueryOptions, ScanOptions, WalkBackend};
+use file_search_core::backend::NtfsBackend;
+use file_search_core::{Backend, QueryOptions, ScanOptions, WalkBackend};
 
 fn in_ci() -> bool {
     std::env::var_os("CI").is_some()

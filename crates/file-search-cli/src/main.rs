@@ -394,9 +394,11 @@ fn cmd_bench(
         }
         (None, None) => bail!("give a path or --synthetic N"),
     };
-    let dir = std::env::temp_dir().join(format!("file-search-bench-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
-    let file = dir.join("bench.fsidx");
+    // A fresh directory with a random name and owner-only permissions.
+    let dir = tempfile::Builder::new()
+        .prefix("file-search-bench")
+        .tempdir()?;
+    let file = dir.path().join("bench.fsidx");
     let t = Instant::now();
     index.save(&file)?;
     let save = t.elapsed();
@@ -404,7 +406,7 @@ fn cmd_bench(
     let t = Instant::now();
     let loaded = Index::load(&file)?;
     let load = t.elapsed();
-    let _ = std::fs::remove_dir_all(&dir);
+    drop(dir);
     if loaded.live_count() != index.live_count() {
         bail!("index file round trip lost entries");
     }

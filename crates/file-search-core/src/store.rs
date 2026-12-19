@@ -3,7 +3,7 @@
 //! Format (all integers little-endian): the magic `FSIDX`, a format version, counts, then the
 //! raw arrays. The file is only meant for the same version of this tool.
 
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
@@ -19,8 +19,18 @@ impl Index {
     pub fn save(&self, path: &Path) -> Result<()> {
         let tmp = path.with_extension("tmp");
         let io = |e| Error::io(path, e);
+        // `create_new` refuses an existing file or symlink, so nothing planted at the
+        // temporary name can redirect the write. A leftover from a crashed run is removed
+        // (removing a symlink does not touch its target) and creation is tried once more.
+        let create = || OpenOptions::new().write(true).create_new(true).open(&tmp);
+        let file = match create() {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                std::fs::remove_file(&tmp).map_err(io)?;
+                create().map_err(io)?
+            }
+            other => other.map_err(io)?,
+        };
         {
-            let file = File::create(&tmp).map_err(io)?;
             let mut w = BufWriter::with_capacity(1 << 20, file);
             self.write_to(&mut w).map_err(io)?;
             w.flush().map_err(io)?;
@@ -127,7 +137,9 @@ impl Index {
         let mut raw = vec![0u8; n_entries * ENTRY_BYTES];
         r.read_exact(&mut raw).map_err(io)?;
         let entries: Vec<Entry> = raw
-            .chunks_exact(ENTRY_BYTES)
+            .as_chunks::<ENTRY_BYTES>()
+            .0
+            .iter()
             .map(|b| Entry {
                 name_off: u32::from_le_bytes(b[0..4].try_into().unwrap()),
                 folded_off: u32::from_le_bytes(b[4..8].try_into().unwrap()),
@@ -145,16 +157,20 @@ impl Index {
         let mut read_u32s = |n: usize| -> Result<Vec<u32>> {
             let mut b = vec![0u8; n * 4];
             r.read_exact(&mut b).map_err(io)?;
-            Ok(b.chunks_exact(4)
-                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            Ok(b.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from_le_bytes(*c))
                 .collect())
         };
         let roots = read_u32s(n_roots)?;
         let mut b = vec![0u8; n_file_ids * 8];
         r.read_exact(&mut b).map_err(io)?;
         let file_ids = b
-            .chunks_exact(8)
-            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| u64::from_le_bytes(*c))
             .collect();
         validate(&entries, &names, &folded, &roots)?;
         if n_file_ids != 0 && n_file_ids != n_entries {
