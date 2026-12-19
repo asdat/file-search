@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/file-search-core", "crates/file-search-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT"
+repository = "https://github.com/asdat/file-search"
+
+[workspace.dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+hashbrown = "0.17"
+memchr = "2"
+notify = "9"
+rayon = "1"
+regex = "1"
+tempfile = "3"
+thiserror = "2"
+
+# Tests build a one-million-entry index, so keep some optimisation in dev builds.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

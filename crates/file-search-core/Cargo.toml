@@ -1,0 +1,28 @@
+[package]
+name = "file-search-core"
+description = "In-memory file-name index with platform scanners and parallel search"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hashbrown.workspace = true
+memchr.workspace = true
+notify.workspace = true
+rayon.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "file-search-cli"
+description = "Command-line front end for the file-search index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "file-search"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+file-search-core = { path = "../file-search-core" }
