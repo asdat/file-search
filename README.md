@@ -99,9 +99,19 @@ generated in 127 ms; index file 63 MiB, saved in 110 ms, loaded in 19 ms.
 **One million real files on disk** (`million_files_on_disk` test): the walk read them in
 2.2 s. Creating and deleting the files took the rest of the 194 s test run.
 
-The CI log of every run also has the one-million-entry query benchmark for Linux, macOS and
-Windows, and on Windows a master file table scan and a CLI benchmark of the whole `C:`
-volume of the GitHub runner.
+**GitHub-hosted runners** (CI run of 2026-12-19; small shared machines, so treat these as
+rough):
+
+| | Windows Server (2 threads) | Linux (2 threads) | macOS (5 threads) |
+|---|---:|---:|---:|
+| Synthetic one million entries: `report` | 7.3 ms | 12 ms | 1.9 ms |
+| Synthetic: `zzzqqq` (no match) | 0.68 ms | 0.54 ms | 0.24 ms |
+| Synthetic: `a` | 33 ms | 26 ms | 12 ms |
+
+Whole `C:` volume of the Windows runner, NTFS master file table read
+(`file-search bench C:\`): 1,389,288 entries (216,147 directories) in **4.46 s**, 133 MiB in
+memory, index file 101 MiB loaded in 152 ms. Queries: `notepad` 45 matches in 3.5 ms, `.dll`
+135,741 matches in 28 ms, regex `^kernel32\.dll$` 4 matches in 28 ms, `zzzqqq` 3.0 ms.
 
 ## What is verified where
 
@@ -110,8 +120,8 @@ volume of the GitHub runner.
 | Index, search, index file, one-million-entry tests | tests pass | tests pass in Docker (aarch64, kernel 6.12) and in CI | tests pass in CI |
 | Parallel walk compared with a tree written to disk | tests pass, plus one million files on disk | tests pass in Docker and CI | tests pass in CI |
 | Live updates | FSEvents test passes | inotify test passes in Docker and CI | ReadDirectoryChangesW test passes in CI |
-| NTFS master file table scan and USN journal | does not apply | does not apply | **only on the GitHub Windows runner**; never run on a real desktop |
-| CLI on a real home directory | measured above | not measured | not measured |
+| NTFS master file table scan and USN journal | does not apply | does not apply | tests pass on the GitHub Windows runner (scan compared with the walk; journal picks up create, rename and delete); **never run on a real desktop** |
+| CLI on a real tree | home directory, measured above | not measured | whole `C:` of the CI runner, measured above |
 
 The Windows backend was written on macOS. It is type-checked there with
 `cargo clippy --target x86_64-pc-windows-msvc` and has only run on GitHub's Windows Server
