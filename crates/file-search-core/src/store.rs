@@ -211,6 +211,38 @@ fn validate(entries: &[Entry], names: &[u8], folded: &[u8], roots: &[u32]) -> Re
             return Err(Error::Format("root list is invalid".into()));
         }
     }
+    check_parents_acyclic(entries)
+}
+
+/// Every parent chain must end at a root. A cycle would make [`Index::path`] loop forever
+/// while its buffer grows until memory runs out. Each entry is visited a bounded number of
+/// times: chains are followed until they reach an entry already known to be good.
+fn check_parents_acyclic(entries: &[Entry]) -> Result<()> {
+    const UNKNOWN: u8 = 0;
+    const ON_PATH: u8 = 1;
+    const GOOD: u8 = 2;
+    let mut state = vec![UNKNOWN; entries.len()];
+    let mut chain = Vec::new();
+    for start in 0..entries.len() {
+        let mut cur = start;
+        while state[cur] == UNKNOWN {
+            state[cur] = ON_PATH;
+            chain.push(cur);
+            match entries[cur].parent {
+                crate::index::NO_PARENT => break,
+                p => cur = p as usize,
+            }
+        }
+        if state[cur] == ON_PATH && entries[cur].parent != crate::index::NO_PARENT {
+            return Err(Error::Format(format!(
+                "parent chain of entry {cur} has a cycle"
+            )));
+        }
+        for &i in &chain {
+            state[i] = GOOD;
+        }
+        chain.clear();
+    }
     Ok(())
 }
 
@@ -258,5 +290,38 @@ mod tests {
         bytes[entry1 + 8..entry1 + 12].copy_from_slice(&99u32.to_le_bytes());
         std::fs::write(&p, &bytes).unwrap();
         assert!(matches!(Index::load(&p), Err(Error::Format(_))));
+    }
+
+    /// Patches the parent of entry `i` in a saved file, keeping its size.
+    fn set_parent(p: &Path, i: usize, parent: u32) {
+        let mut bytes = std::fs::read(p).unwrap();
+        let at = 7 + 40 + 17 + i * ENTRY_BYTES + 8;
+        bytes[at..at + 4].copy_from_slice(&parent.to_le_bytes());
+        std::fs::write(p, &bytes).unwrap();
+    }
+
+    #[test]
+    fn rejects_parent_cycles() {
+        // Without the check, printing a match from such a file never returned and grew a
+        // buffer until the process ran out of memory.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("i.fsidx");
+        let mut ix = Index::new();
+        let root = ix.add_root(Path::new("/r"));
+        let a = ix.add(root, b"a", true);
+        let b = ix.add(a, b"b", true);
+        ix.add(b, b"c", false);
+        ix.save(&p).unwrap();
+        // An entry that is its own parent.
+        set_parent(&p, 1, 1);
+        assert!(matches!(Index::load(&p), Err(Error::Format(_))));
+        // A longer loop: a -> b -> a, with c hanging below it.
+        ix.save(&p).unwrap();
+        set_parent(&p, 1, 2);
+        assert!(matches!(Index::load(&p), Err(Error::Format(_))));
+        // The untouched file still loads, and paths are rebuilt as before.
+        ix.save(&p).unwrap();
+        let back = Index::load(&p).unwrap();
+        assert_eq!(back.path(3), Path::new("/r/a/b/c"));
     }
 }
