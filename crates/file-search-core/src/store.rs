@@ -22,7 +22,15 @@ impl Index {
         // `create_new` refuses an existing file or symlink, so nothing planted at the
         // temporary name can redirect the write. A leftover from a crashed run is removed
         // (removing a symlink does not touch its target) and creation is tried once more.
-        let create = || OpenOptions::new().write(true).create_new(true).open(&tmp);
+        // The file lists names from directories other users may not be allowed to read, so on
+        // Unix it is readable by the owner only.
+        let create = || {
+            let mut o = OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            o.open(&tmp)
+        };
         let file = match create() {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 std::fs::remove_file(&tmp).map_err(io)?;
@@ -282,6 +290,24 @@ mod tests {
         assert_eq!(back.live_count(), 3);
         let hits = back.search("fichier É", &QueryOptions::default()).unwrap();
         assert_eq!(back.path(hits[0]), Path::new("/r/Dir/Fichier é.TXT"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("i.fsidx");
+        let mut ix = Index::new();
+        let root = ix.add_root(Path::new("/r"));
+        ix.add(root, b"secret-project", false);
+        ix.save(&p).unwrap();
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode();
+        assert_eq!(
+            mode & 0o077,
+            0,
+            "index file mode {mode:o} lets others read it"
+        );
     }
 
     #[test]
