@@ -117,10 +117,22 @@ impl Index {
                 .map_err(|_| Error::Format("count out of range".into()))?;
         }
         let [n_entries, n_names, n_folded, n_roots, n_file_ids] = counts;
-        let expected = 7u64
-            + 40
-            + 17
-            + (n_entries * ENTRY_BYTES + n_names + n_folded + n_roots * 4 + n_file_ids * 8) as u64;
+        // Checked, so huge counts in a damaged header cannot overflow into a size that
+        // happens to match the file.
+        let expected = [
+            (n_entries, ENTRY_BYTES),
+            (n_names, 1),
+            (n_folded, 1),
+            (n_roots, 4),
+            (n_file_ids, 8),
+        ]
+        .iter()
+        .try_fold(7u64 + 40 + 17, |sum, &(n, size)| {
+            (n as u64)
+                .checked_mul(size as u64)
+                .and_then(|b| sum.checked_add(b))
+        })
+        .ok_or_else(|| Error::Format("counts in the header are out of range".into()))?;
         if expected != file_len {
             return Err(Error::Format(format!(
                 "size {file_len} does not match the header ({expected})"
@@ -185,7 +197,7 @@ impl Index {
 /// Checks every offset and reference so a damaged file cannot cause a panic later.
 fn validate(entries: &[Entry], names: &[u8], folded: &[u8], roots: &[u32]) -> Result<()> {
     let bad = |what: &str, i: usize| Err(Error::Format(format!("{what} of entry {i} is invalid")));
-    let mut prev = (0u64, 0u64);
+    let mut prev = (0u32, 0u32);
     for (i, e) in entries.iter().enumerate() {
         let name_end = e.name_off as u64 + e.name_len as u64;
         let folded_end = e.folded_off as u64 + e.folded_len as u64;
@@ -195,10 +207,13 @@ fn validate(entries: &[Entry], names: &[u8], folded: &[u8], roots: &[u32]) -> Re
         if folded_end >= folded.len() as u64 || folded[folded_end as usize] != 0 {
             return bad("folded name", i);
         }
-        if (e.name_off as u64, e.folded_off as u64) < prev && i > 0 {
+        // The search slices the buffers between the offsets of entries and maps hits back by
+        // binary search, so both offsets must be in order on their own; comparing them as a
+        // pair let one go backwards and made a later search panic.
+        if i > 0 && (e.name_off < prev.0 || e.folded_off < prev.1) {
             return bad("order", i);
         }
-        prev = (e.name_off as u64, e.folded_off as u64);
+        prev = (e.name_off, e.folded_off);
         if e.parent != crate::index::NO_PARENT && e.parent as usize >= entries.len() {
             return bad("parent", i);
         }
@@ -288,6 +303,42 @@ mod tests {
         let mut bytes = std::fs::read(&p).unwrap();
         let entry1 = 7 + 40 + 17 + ENTRY_BYTES;
         bytes[entry1 + 8..entry1 + 12].copy_from_slice(&99u32.to_le_bytes());
+        std::fs::write(&p, &bytes).unwrap();
+        assert!(matches!(Index::load(&p), Err(Error::Format(_))));
+    }
+
+    #[test]
+    fn rejects_offsets_out_of_order() {
+        // Name offsets in order but folded offsets going backwards between two chunk
+        // boundaries of the parallel search: loading used to accept this, and a search then
+        // panicked slicing the folded buffer from a later offset to an earlier one.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("i.fsidx");
+        let mut ix = Index::new();
+        let root = ix.add_root(Path::new("/r"));
+        for i in 0..12_287 {
+            ix.add(root, format!("f{i}").as_bytes(), false);
+        }
+        ix.save(&p).unwrap();
+        let mut bytes = std::fs::read(&p).unwrap();
+        let folded_off = |i: usize| 7 + 40 + 17 + i * ENTRY_BYTES + 4;
+        let (a, b) = (folded_off(4096), folded_off(8192));
+        let (x, y) = (bytes[a..a + 4].to_vec(), bytes[b..b + 4].to_vec());
+        bytes[a..a + 4].copy_from_slice(&y);
+        bytes[b..b + 4].copy_from_slice(&x);
+        std::fs::write(&p, &bytes).unwrap();
+        assert!(matches!(Index::load(&p), Err(Error::Format(_))));
+    }
+
+    #[test]
+    fn rejects_counts_that_overflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("i.fsidx");
+        let mut ix = Index::new();
+        ix.add_root(Path::new("/r"));
+        ix.save(&p).unwrap();
+        let mut bytes = std::fs::read(&p).unwrap();
+        bytes[7..15].copy_from_slice(&(u64::MAX / 2).to_le_bytes());
         std::fs::write(&p, &bytes).unwrap();
         assert!(matches!(Index::load(&p), Err(Error::Format(_))));
     }
