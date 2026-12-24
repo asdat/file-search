@@ -216,7 +216,37 @@ fn scan(path: &Path, args: &ScanArgs) -> Result<(Index, Box<dyn Backend>)> {
     Ok((index, backend))
 }
 
-/// Writes paths to stdout; a closed pipe (`| head`) ends the output quietly.
+/// Makes a path safe to show on a terminal. File names are attacker-controlled (any file in
+/// the indexed tree can be named by someone else), and a name with an escape sequence in it
+/// could otherwise move the cursor, rewrite earlier output, set the window title or, on some
+/// terminals, write the clipboard. Control characters (C0, DEL and C1) are shown as `\xNN`
+/// or `\u{NN}`; when a name needs escaping, all its backslashes are doubled so the output stays
+/// unambiguous.
+fn escape_for_terminal(text: &str) -> std::borrow::Cow<'_, str> {
+    use std::fmt::Write as _;
+    let needs = |c: char| c.is_control();
+    if !text.chars().any(needs) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    for c in text.chars() {
+        match c {
+            c if (c as u32) < 0x80 && needs(c) => {
+                let _ = write!(out, "\\x{:02x}", c as u32);
+            }
+            c if needs(c) => {
+                let _ = write!(out, "\\u{{{:x}}}", c as u32);
+            }
+            '\\' => out.push_str("\\\\"),
+            c => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// Writes paths to stdout; a closed pipe (`| head`) ends the output quietly. On a terminal,
+/// control characters in names are escaped; into a pipe or file, paths are written as they
+/// are so scripts get the exact names.
 fn print_matches(index: &Index, ids: &[u32], limit: usize, sort: bool) {
     let shown = if limit == 0 {
         ids.len()
@@ -232,9 +262,16 @@ fn print_matches(index: &Index, ids: &[u32], limit: usize, sort: bool) {
         ids[..shown].iter().map(|&id| index.path(id)).collect()
     };
     let stdout = std::io::stdout();
+    let terminal = stdout.is_terminal();
     let mut out = BufWriter::new(stdout.lock());
     for p in paths {
-        if writeln!(out, "{}", p.display()).is_err() {
+        let shown = p.to_string_lossy();
+        let line = if terminal {
+            escape_for_terminal(&shown)
+        } else {
+            shown
+        };
+        if writeln!(out, "{line}").is_err() {
             return;
         }
     }
@@ -477,5 +514,34 @@ fn main() -> Result<()> {
             runs,
             scan,
         } => cmd_bench(path, synthetic, &queries, runs, &scan),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_for_terminal;
+
+    #[test]
+    fn terminal_output_escapes_control_characters() {
+        // ESC ] 52 writes the clipboard on some terminals; ESC [ 2 J clears the screen.
+        let name = "/home/u/x\u{1b}]52;c;aGVsbG8=\u{7}\u{1b}[2J\u{9b}31m\r\n.txt";
+        let shown = escape_for_terminal(name);
+        assert!(!shown.chars().any(char::is_control), "{shown:?}");
+        assert_eq!(
+            shown,
+            "/home/u/x\\x1b]52;c;aGVsbG8=\\x07\\x1b[2J\\u{9b}31m\\x0d\\x0a.txt"
+        );
+    }
+
+    #[test]
+    fn plain_names_are_unchanged() {
+        assert_eq!(
+            escape_for_terminal("/data/Docs/Report é.TXT"),
+            "/data/Docs/Report é.TXT"
+        );
+        // A backslash is doubled only once escaping is needed, so ordinary Windows paths
+        // print unchanged.
+        assert_eq!(escape_for_terminal(r"C:\Users\me"), r"C:\Users\me");
+        assert_eq!(escape_for_terminal("a\\b\u{7}"), "a\\\\b\\x07");
     }
 }
